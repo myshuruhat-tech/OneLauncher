@@ -26,6 +26,8 @@ import android.view.ViewOutlineProvider
 import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
 import android.widget.EditText
+import android.widget.GridLayout
+import android.widget.HorizontalScrollView
 import android.widget.FrameLayout
 import android.widget.GridView
 import android.widget.ImageView
@@ -99,10 +101,12 @@ class MainActivity : Activity() {
     private lateinit var homeGrid: GridView
     private lateinit var dock: LinearLayout
     private lateinit var drawer: LinearLayout
-    private lateinit var drawerGrid: GridView
+    private lateinit var pager: HorizontalScrollView
+    private lateinit var pagesBox: LinearLayout
+    private lateinit var dots: LinearLayout
+    private var pageCount = 1
     private lateinit var search: EditText
     private lateinit var homeAdapter: AppAdapter
-    private lateinit var drawerAdapter: AppAdapter
 
     private val prefs by lazy { getSharedPreferences("home", MODE_PRIVATE) }
 
@@ -116,7 +120,7 @@ class MainActivity : Activity() {
                     openDrawer()
                     return true
                 }
-                if (drawerOpen && vertical && dy > dp(80) && vy > 600 && !drawerGrid.canScrollVertically(-1)) {
+                if (drawerOpen && vertical && dy > dp(80) && vy > 600) {
                     closeDrawer()
                     return true
                 }
@@ -195,10 +199,10 @@ class MainActivity : Activity() {
         dockLp.setMargins(dp(12), dp(8), dp(12), dp(12))
         home.addView(dock, dockLp)
 
-        // ---- Drawer ----
+        // ---- Drawer (One UI style: paged 4x5 grid + dots) ----
         drawer = LinearLayout(this)
         drawer.orientation = LinearLayout.VERTICAL
-        drawer.setBackgroundColor(0xEE0F1216.toInt())
+        drawer.setBackgroundColor(0xCC0B0D10.toInt())
         drawer.visibility = View.GONE
 
         search = EditText(this)
@@ -217,22 +221,32 @@ class MainActivity : Activity() {
             }
         })
         val searchLp = LinearLayout.LayoutParams(match, wrap)
-        searchLp.bottomMargin = dp(8)
+        searchLp.setMargins(dp(16), dp(4), dp(16), dp(12))
         drawer.addView(search, searchLp)
 
-        drawerAdapter = AppAdapter(this)
-        drawerGrid = GridView(this)
-        drawerGrid.numColumns = 4
-        drawerGrid.stretchMode = GridView.STRETCH_COLUMN_WIDTH
-        drawerGrid.verticalSpacing = dp(8)
-        drawerGrid.setSelector(android.R.color.transparent)
-        drawerGrid.adapter = drawerAdapter
-        drawerGrid.setOnItemClickListener { _, _, p, _ -> launch(drawerAdapter.items[p]) }
-        drawerGrid.setOnItemLongClickListener { _, _, p, _ ->
-            drawerMenu(drawerAdapter.items[p])
-            true
+        pagesBox = LinearLayout(this)
+        pagesBox.orientation = LinearLayout.HORIZONTAL
+        pager = HorizontalScrollView(this)
+        pager.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        pager.isHorizontalScrollBarEnabled = false
+        pager.overScrollMode = View.OVER_SCROLL_NEVER
+        pager.addView(pagesBox, ViewGroup.LayoutParams(wrap, match))
+        pager.setOnTouchListener { _, ev ->
+            if (ev.action == MotionEvent.ACTION_UP || ev.action == MotionEvent.ACTION_CANCEL) {
+                val w = resources.displayMetrics.widthPixels
+                val page = Math.round(pager.scrollX / w.toFloat()).coerceIn(0, pageCount - 1)
+                pager.smoothScrollTo(page * w, 0)
+                true
+            } else {
+                false
+            }
         }
-        drawer.addView(drawerGrid, LinearLayout.LayoutParams(match, 0, 1f))
+        pager.setOnScrollChangeListener { _, x, _, _, _ -> updateDots(x) }
+        drawer.addView(pager, LinearLayout.LayoutParams(match, 0, 1f))
+
+        dots = LinearLayout(this)
+        dots.gravity = Gravity.CENTER
+        drawer.addView(dots, LinearLayout.LayoutParams(match, dp(28)))
 
         root = FrameLayout(this)
         root.addView(home, FrameLayout.LayoutParams(match, match))
@@ -241,7 +255,7 @@ class MainActivity : Activity() {
             val t = ins.systemWindowInsetTop
             val b = ins.systemWindowInsetBottom
             home.setPadding(0, t, 0, b)
-            drawer.setPadding(dp(16), t + dp(12), dp(16), b)
+            drawer.setPadding(0, t + dp(12), 0, b)
             ins
         }
         setContentView(root)
@@ -288,8 +302,48 @@ class MainActivity : Activity() {
     }
 
     private fun filterDrawer(q: String) {
-        drawerAdapter.items = if (q.isBlank()) apps else apps.filter { it.label.contains(q.trim(), true) }
-        drawerAdapter.notifyDataSetChanged()
+        val list = if (q.isBlank()) apps else apps.filter { it.label.contains(q.trim(), true) }
+        val w = resources.displayMetrics.widthPixels
+        val per = 20
+        pageCount = maxOf(1, (list.size + per - 1) / per)
+        pagesBox.removeAllViews()
+        for (p in 0 until pageCount) {
+            val g = GridLayout(this)
+            g.columnCount = 4
+            g.rowCount = 5
+            g.setPadding(dp(8), 0, dp(8), 0)
+            list.drop(p * per).take(per).forEachIndexed { i, app ->
+                val item = makeItem(this, true)
+                (item.getChildAt(0) as ImageView).setImageDrawable(app.icon)
+                (item.getChildAt(1) as TextView).text = app.label
+                item.setOnClickListener { launch(app) }
+                item.setOnLongClickListener {
+                    drawerMenu(app)
+                    true
+                }
+                val lp = GridLayout.LayoutParams(GridLayout.spec(i / 4, 1f), GridLayout.spec(i % 4, 1f))
+                lp.width = 0
+                lp.height = 0
+                g.addView(item, lp)
+            }
+            pagesBox.addView(g, LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        pager.scrollTo(0, 0)
+        updateDots(0)
+    }
+
+    private fun updateDots(scrollX: Int) {
+        val w = resources.displayMetrics.widthPixels
+        val cur = Math.round(scrollX / w.toFloat()).coerceIn(0, pageCount - 1)
+        dots.removeAllViews()
+        if (pageCount < 2) return
+        for (i in 0 until pageCount) {
+            val d = View(this)
+            d.background = rounded(if (i == cur) Color.WHITE else 0x55FFFFFF, dp(4))
+            val lp = LinearLayout.LayoutParams(dp(7), dp(7))
+            lp.setMargins(dp(4), 0, dp(4), 0)
+            dots.addView(d, lp)
+        }
     }
 
     private fun dockApps(): List<AppInfo> {
@@ -375,7 +429,7 @@ class MainActivity : Activity() {
         drawerOpen = true
         search.setText("")
         search.clearFocus()
-        drawerGrid.setSelection(0)
+        pager.scrollTo(0, 0)
         drawer.visibility = View.VISIBLE
         drawer.translationY = root.height.toFloat()
         drawer.animate().translationY(0f).setDuration(220).start()
