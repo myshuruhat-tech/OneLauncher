@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Path
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -14,6 +15,7 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
 import android.text.TextUtils
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -29,28 +31,50 @@ import android.widget.Toast
 
 data class AppInfo(val label: String, val pkg: String, val cls: String, val icon: Drawable)
 
-/** One app cell: rounded-square icon on top, label below. */
+/** Superellipse ("squircle") like One UI icons. */
+fun squirclePath(w: Float, h: Float): Path {
+    val p = Path()
+    val n = 4.6
+    val steps = 72
+    for (i in 0 until steps) {
+        val t = 2 * Math.PI * i / steps
+        val c = Math.cos(t)
+        val sn = Math.sin(t)
+        val x = Math.signum(c) * Math.pow(Math.abs(c), 2.0 / n)
+        val y = Math.signum(sn) * Math.pow(Math.abs(sn), 2.0 / n)
+        val px = (w / 2 * (1 + x)).toFloat()
+        val py = (h / 2 * (1 + y)).toFloat()
+        if (i == 0) p.moveTo(px, py) else p.lineTo(px, py)
+    }
+    p.close()
+    return p
+}
+
+/** One app cell: squircle icon with a soft raised shadow, label below. */
 fun makeItem(ctx: Context, showLabel: Boolean): LinearLayout {
     val d = ctx.resources.displayMetrics.density
     val box = LinearLayout(ctx)
     box.orientation = LinearLayout.VERTICAL
     box.gravity = Gravity.CENTER_HORIZONTAL
     box.setPadding(0, (6 * d).toInt(), 0, (6 * d).toInt())
+    box.clipChildren = false
+    box.clipToPadding = false
 
     val size = (54 * d).toInt()
     val img = ImageView(ctx)
     img.layoutParams = LinearLayout.LayoutParams(size, size)
     img.outlineProvider = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) {
-            outline.setRoundRect(0, 0, view.width, view.height, view.width * 0.30f)
+            outline.setConvexPath(squirclePath(view.width.toFloat(), view.height.toFloat()))
         }
     }
     img.clipToOutline = true
+    img.elevation = 3 * d
     box.addView(img)
 
     val tv = TextView(ctx)
     tv.setTextColor(Color.WHITE)
-    tv.textSize = 11f
+    tv.textSize = 12f
     tv.maxLines = 1
     tv.ellipsize = TextUtils.TruncateAt.END
     tv.gravity = Gravity.CENTER
@@ -80,6 +104,37 @@ class MainActivity : Activity() {
     private lateinit var dots: LinearLayout
     private lateinit var dock: LinearLayout
 
+    private val detector by lazy {
+        GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+                if (e1 == null) return false
+                val dy = e2.y - e1.y
+                if (dy > dp(80) && vy > 600 && Math.abs(vy) > Math.abs(vx)) {
+                    val w = resources.displayMetrics.widthPixels
+                    expandPanel(e1.x > w * 0.7f)
+                    return true
+                }
+                return false
+            }
+        })
+    }
+
+    private fun expandPanel(quickSettings: Boolean) {
+        try {
+            val sb = getSystemService("statusbar")
+            val m = Class.forName("android.app.StatusBarManager")
+                .getMethod(if (quickSettings) "expandSettingsPanel" else "expandNotificationsPanel")
+            m.invoke(sb)
+        } catch (e: Exception) {
+            Toast.makeText(this, "غير مدعوم في هذا الجوال", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        detector.onTouchEvent(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private fun rounded(color: Int, radius: Int): GradientDrawable {
@@ -106,6 +161,7 @@ class MainActivity : Activity() {
 
         pagesBox = LinearLayout(this)
         pagesBox.orientation = LinearLayout.HORIZONTAL
+        pagesBox.clipChildren = false
         pager = HorizontalScrollView(this)
         pager.layoutDirection = View.LAYOUT_DIRECTION_LTR
         pager.isHorizontalScrollBarEnabled = false
@@ -194,6 +250,15 @@ class MainActivity : Activity() {
         (item.getChildAt(0) as ImageView).setImageDrawable(app.icon)
         (item.getChildAt(1) as TextView).text = app.label
         item.setOnClickListener { launch(app) }
+        item.setOnTouchListener { v, ev ->
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.9f).scaleY(0.9f).setDuration(90).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                else -> {}
+            }
+            false
+        }
         item.setOnLongClickListener {
             appMenu(app)
             true
@@ -222,6 +287,8 @@ class MainActivity : Activity() {
             g.columnCount = cols
             g.rowCount = rows
             g.setPadding(dp(8), 0, dp(8), 0)
+            g.clipChildren = false
+            g.clipToPadding = false
             list.drop(p * per).take(per).forEachIndexed { i, app ->
                 val item = makeItem(this, true)
                 bindItem(item, app)
