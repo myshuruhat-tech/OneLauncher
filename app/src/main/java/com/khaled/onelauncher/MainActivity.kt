@@ -11,6 +11,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -97,6 +98,199 @@ fun makeItem(ctx: Context, showLabel: Boolean): LinearLayout {
     return box
 }
 
+/** Line icons drawn with Canvas primitives (no image assets needed). */
+fun drawIcon(c: Canvas, kind: String, cx: Float, cy: Float, s: Float, color: Int) {
+    val st = Paint(Paint.ANTI_ALIAS_FLAG)
+    st.style = Paint.Style.STROKE
+    st.strokeCap = Paint.Cap.ROUND
+    st.strokeJoin = Paint.Join.ROUND
+    st.strokeWidth = s * 0.085f
+    st.color = color
+    val fl = Paint(Paint.ANTI_ALIAS_FLAG)
+    fl.style = Paint.Style.FILL
+    fl.color = color
+    fun x(v: Float): Float = cx + (v - 0.5f) * s
+    fun y(v: Float): Float = cy + (v - 0.5f) * s
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float) = c.drawLine(x(x1), y(y1), x(x2), y(y2), st)
+    fun poly(pts: FloatArray, close: Boolean, paint: Paint) {
+        val p = Path()
+        p.moveTo(x(pts[0]), y(pts[1]))
+        var i = 2
+        while (i < pts.size) {
+            p.lineTo(x(pts[i]), y(pts[i + 1]))
+            i += 2
+        }
+        if (close) p.close()
+        c.drawPath(p, paint)
+    }
+    when (kind) {
+        "wifi" -> {
+            val oy = y(0.82f)
+            c.drawCircle(x(0.5f), oy, s * 0.05f, fl)
+            for (r in floatArrayOf(0.2f, 0.36f, 0.52f)) {
+                val rr = r * s
+                c.drawArc(RectF(x(0.5f) - rr, oy - rr, x(0.5f) + rr, oy + rr), 225f, 90f, false, st)
+            }
+        }
+        "bt" -> poly(floatArrayOf(0.3f, 0.34f, 0.7f, 0.68f, 0.5f, 0.88f, 0.5f, 0.12f, 0.7f, 0.32f, 0.3f, 0.66f), false, st)
+        "rotate" -> {
+            val r = s * 0.3f
+            val rect = RectF(cx - r, cy - r, cx + r, cy + r)
+            c.drawArc(rect, 200f, 130f, false, st)
+            c.drawArc(rect, 20f, 130f, false, st)
+            for (deg in floatArrayOf(330f, 150f)) {
+                val a = Math.toRadians(deg.toDouble())
+                val px = (cx + r * Math.cos(a)).toFloat()
+                val py = (cy + r * Math.sin(a)).toFloat()
+                val tx = (-Math.sin(a)).toFloat()
+                val ty = Math.cos(a).toFloat()
+                val nx = Math.cos(a).toFloat()
+                val ny = Math.sin(a).toFloat()
+                val h = s * 0.14f
+                c.drawLine(px, py, px - tx * h + nx * h * 0.8f, py - ty * h + ny * h * 0.8f, st)
+                c.drawLine(px, py, px - tx * h - nx * h * 0.8f, py - ty * h - ny * h * 0.8f, st)
+            }
+        }
+        "plane" -> {
+            c.save()
+            c.rotate(45f, cx, cy)
+            poly(
+                floatArrayOf(
+                    0.5f, 0.08f, 0.56f, 0.2f, 0.56f, 0.42f, 0.92f, 0.64f, 0.92f, 0.72f, 0.56f, 0.6f,
+                    0.56f, 0.78f, 0.68f, 0.88f, 0.68f, 0.92f, 0.5f, 0.87f, 0.32f, 0.92f, 0.32f, 0.88f,
+                    0.44f, 0.78f, 0.44f, 0.6f, 0.08f, 0.72f, 0.08f, 0.64f, 0.44f, 0.42f, 0.44f, 0.2f
+                ), true, fl
+            )
+            c.restore()
+        }
+        "torch" -> {
+            poly(floatArrayOf(0.36f, 0.1f, 0.64f, 0.1f, 0.64f, 0.3f, 0.56f, 0.4f, 0.56f, 0.9f, 0.44f, 0.9f, 0.44f, 0.4f, 0.36f, 0.3f), true, st)
+            c.drawCircle(x(0.5f), y(0.55f), s * 0.04f, fl)
+        }
+        "data" -> {
+            line(0.36f, 0.2f, 0.36f, 0.8f)
+            line(0.36f, 0.8f, 0.26f, 0.68f)
+            line(0.36f, 0.8f, 0.46f, 0.68f)
+            line(0.64f, 0.8f, 0.64f, 0.2f)
+            line(0.64f, 0.2f, 0.54f, 0.32f)
+            line(0.64f, 0.2f, 0.74f, 0.32f)
+        }
+        "battery" -> {
+            c.drawRoundRect(RectF(x(0.3f), y(0.18f), x(0.7f), y(0.9f)), s * 0.08f, s * 0.08f, st)
+            line(0.42f, 0.1f, 0.58f, 0.1f)
+            line(0.5f, 0.42f, 0.5f, 0.66f)
+            line(0.38f, 0.54f, 0.62f, 0.54f)
+        }
+        "pin" -> {
+            val p = Path()
+            p.fillType = Path.FillType.EVEN_ODD
+            p.moveTo(x(0.5f), y(0.92f))
+            p.lineTo(x(0.25f), y(0.37f))
+            p.arcTo(RectF(x(0.25f), y(0.12f), x(0.75f), y(0.62f)), 180f, 180f)
+            p.lineTo(x(0.5f), y(0.92f))
+            p.close()
+            p.addCircle(x(0.5f), y(0.37f), s * 0.1f, Path.Direction.CW)
+            c.drawPath(p, fl)
+        }
+        "speaker" -> {
+            poly(floatArrayOf(0.14f, 0.4f, 0.3f, 0.4f, 0.48f, 0.24f, 0.48f, 0.76f, 0.3f, 0.6f, 0.14f, 0.6f), true, fl)
+            for (r in floatArrayOf(0.18f, 0.32f)) {
+                val rr = r * s
+                c.drawArc(RectF(x(0.48f) - rr, cy - rr, x(0.48f) + rr, cy + rr), -45f, 90f, false, st)
+            }
+        }
+        "screen" -> {
+            c.drawRoundRect(RectF(x(0.28f), y(0.14f), x(0.72f), y(0.86f)), s * 0.09f, s * 0.09f, st)
+            line(0.44f, 0.76f, 0.56f, 0.76f)
+        }
+        "sun" -> {
+            c.drawCircle(cx, cy, s * 0.17f, st)
+            for (i in 0 until 8) {
+                val a = Math.toRadians(i * 45.0)
+                val r1 = s * 0.28f
+                val r2 = s * 0.4f
+                c.drawLine(
+                    (cx + r1 * Math.cos(a)).toFloat(), (cy + r1 * Math.sin(a)).toFloat(),
+                    (cx + r2 * Math.cos(a)).toFloat(), (cy + r2 * Math.sin(a)).toFloat(), st
+                )
+            }
+        }
+        "moon" -> {
+            val m = Path()
+            m.addCircle(cx, cy, s * 0.34f, Path.Direction.CW)
+            val cut = Path()
+            cut.addCircle(cx + s * 0.17f, cy - s * 0.1f, s * 0.3f, Path.Direction.CW)
+            m.op(cut, Path.Op.DIFFERENCE)
+            c.drawPath(m, fl)
+        }
+        "gear" -> {
+            c.drawCircle(cx, cy, s * 0.13f, st)
+            c.drawCircle(cx, cy, s * 0.27f, st)
+            for (i in 0 until 8) {
+                val a = Math.toRadians(i * 45.0)
+                val r1 = s * 0.27f
+                val r2 = s * 0.4f
+                c.drawLine(
+                    (cx + r1 * Math.cos(a)).toFloat(), (cy + r1 * Math.sin(a)).toFloat(),
+                    (cx + r2 * Math.cos(a)).toFloat(), (cy + r2 * Math.sin(a)).toFloat(), st
+                )
+            }
+        }
+        else -> c.drawCircle(cx, cy, s * 0.2f, st)
+    }
+}
+
+class IconView(ctx: Context, private val kind: String) : View(ctx) {
+    var color: Int = Color.WHITE
+    override fun onDraw(canvas: Canvas) {
+        drawIcon(canvas, kind, width / 2f, height / 2f, minOf(width, height) * 0.5f, color)
+    }
+}
+
+/** One UI style slider: wide rounded track, white fill, icon inside. */
+class PillSlider(ctx: Context, private val kind: String, private val cb: (Float, Int) -> Unit) : View(ctx) {
+    var value: Float = 0.5f
+        set(v) {
+            field = v.coerceIn(0f, 1f)
+            invalidate()
+        }
+    private val trackP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x40FFFFFF }
+    private val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xEBFFFFFF.toInt() }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val r = h / 2
+        val rect = RectF(0f, 0f, w, h)
+        canvas.drawRoundRect(rect, r, r, trackP)
+        canvas.save()
+        val clip = Path()
+        clip.addRoundRect(rect, r, r, Path.Direction.CW)
+        canvas.clipPath(clip)
+        canvas.drawRect(0f, 0f, w * value, h, fillP)
+        canvas.restore()
+        val onFill = w * value > h * 0.55f
+        drawIcon(canvas, kind, h / 2, h / 2, h * 0.5f, if (onFill) 0xFF1B1D21.toInt() else Color.WHITE)
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.action) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                value = e.x / width
+                cb(value, 0)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                value = e.x / width
+                cb(value, 1)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> cb(value, 2)
+            else -> {}
+        }
+        return true
+    }
+}
+
 /** Small house glyph used for the default home page in the page indicator. */
 class HouseView(ctx: Context, private val color: Int) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -137,11 +331,13 @@ class MainActivity : Activity() {
     private lateinit var dock: LinearLayout
     private lateinit var scrim: FrameLayout
     private lateinit var panel: LinearLayout
+    private lateinit var wifiIcon: IconView
     private lateinit var wifiSub: TextView
+    private lateinit var btIcon: IconView
     private lateinit var btSub: TextView
-    private lateinit var brightSeek: SeekBar
-    private lateinit var volSeek: SeekBar
-    private val tiles = mutableListOf<Pair<TextView, () -> Boolean>>()
+    private lateinit var brightSlider: PillSlider
+    private lateinit var volSlider: PillSlider
+    private val tiles = mutableListOf<Pair<IconView, () -> Boolean>>()
 
     private val detector by lazy {
         GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
@@ -266,7 +462,7 @@ class MainActivity : Activity() {
         root.addView(scrim, FrameLayout.LayoutParams(match, match))
         root.setOnApplyWindowInsetsListener { _, ins ->
             home.setPadding(0, ins.systemWindowInsetTop, 0, ins.systemWindowInsetBottom)
-            panel.setPadding(dp(16), ins.systemWindowInsetTop + dp(16), dp(16), dp(20))
+            panel.setPadding(dp(16), ins.systemWindowInsetTop + dp(8), dp(16), dp(20))
             ins
         }
         setContentView(root)
@@ -274,30 +470,27 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- Quick settings panel
 
-    private fun tileCircle(emoji: String, size: Int): TextView {
-        val t = TextView(this)
-        t.text = emoji
-        t.textSize = 22f
-        t.gravity = Gravity.CENTER
-        t.background = circle(0x33FFFFFF)
-        t.layoutParams = LinearLayout.LayoutParams(size, size)
-        return t
+    private fun iconCircle(kind: String, size: Int): IconView {
+        val v = IconView(this, kind)
+        v.layoutParams = LinearLayout.LayoutParams(size, size)
+        setTile(v, false)
+        return v
     }
 
-    private fun setTile(t: TextView, on: Boolean) {
-        t.background = circle(if (on) 0xFFFFFFFF.toInt() else 0x33FFFFFF)
-        t.setTextColor(if (on) 0xFF202124.toInt() else Color.WHITE)
+    private fun setTile(t: IconView, on: Boolean) {
+        t.background = circle(if (on) 0xFFFFFFFF.toInt() else 0x80303236.toInt())
+        t.color = if (on) 0xFF1B1D21.toInt() else Color.WHITE
+        t.invalidate()
     }
 
-    private fun bigPill(letter: String, title: String, onClick: () -> Unit): Pair<LinearLayout, TextView> {
+    private fun bigPill(kind: String, title: String, onClick: () -> Unit): Triple<LinearLayout, IconView, TextView> {
         val pill = LinearLayout(this)
+        pill.layoutDirection = View.LAYOUT_DIRECTION_LTR
         pill.orientation = LinearLayout.HORIZONTAL
         pill.gravity = Gravity.CENTER_VERTICAL
-        pill.background = rounded(0x26FFFFFF, dp(32))
-        pill.setPadding(dp(10), dp(10), dp(14), dp(10))
-        val icon = tileCircle(letter, dp(44))
-        icon.typeface = Typeface.DEFAULT_BOLD
-        setTile(icon, false)
+        pill.background = rounded(0x2EFFFFFF, dp(34))
+        pill.setPadding(dp(10), dp(8), dp(14), dp(8))
+        val icon = iconCircle(kind, dp(48))
         pill.addView(icon)
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
@@ -315,39 +508,33 @@ class MainActivity : Activity() {
         cl.leftMargin = dp(10)
         pill.addView(col, cl)
         pill.setOnClickListener { onClick() }
-        return Pair(pill, sub)
+        return Triple(pill, icon, sub)
     }
 
-    private fun sliderRow(emoji: String): Pair<LinearLayout, SeekBar> {
+    private fun sliderRow(
+        kind: String, btnKind: String, onBtn: () -> Unit, change: (Float, Int) -> Unit
+    ): Pair<LinearLayout, PillSlider> {
         val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
+        row.layoutDirection = View.LAYOUT_DIRECTION_LTR
         row.gravity = Gravity.CENTER_VERTICAL
-        row.background = rounded(0x26FFFFFF, dp(32))
-        row.setPadding(dp(16), dp(6), dp(16), dp(6))
-        val ic = TextView(this)
-        ic.text = emoji
-        ic.textSize = 18f
-        row.addView(ic)
-        val sb = SeekBar(this)
-        sb.progressTintList = ColorStateList.valueOf(Color.WHITE)
-        sb.progressBackgroundTintList = ColorStateList.valueOf(0x55FFFFFF)
-        sb.thumbTintList = ColorStateList.valueOf(Color.WHITE)
-        val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        lp.leftMargin = dp(8)
-        row.addView(sb, lp)
-        return Pair(row, sb)
+        val s = PillSlider(this, kind, change)
+        row.addView(s, LinearLayout.LayoutParams(0, dp(50), 1f))
+        val btn = iconCircle(btnKind, dp(50))
+        btn.setOnClickListener { onBtn() }
+        val lp = LinearLayout.LayoutParams(dp(50), dp(50))
+        lp.leftMargin = dp(10)
+        row.addView(btn, lp)
+        return Pair(row, s)
     }
 
-    private fun addTile(row: LinearLayout, emoji: String, state: () -> Boolean, action: () -> Unit) {
-        val t = tileCircle(emoji, dp(56))
+    private fun addTile(row: LinearLayout, kind: String, state: () -> Boolean, action: () -> Unit) {
+        val t = iconCircle(kind, dp(56))
         t.setOnClickListener { action() }
-        val lp = LinearLayout.LayoutParams(0, dp(64), 1f)
         val holder = FrameLayout(this)
         val tl = FrameLayout.LayoutParams(dp(56), dp(56))
         tl.gravity = Gravity.CENTER
-        t.layoutParams = tl
-        holder.addView(t)
-        row.addView(holder, lp)
+        holder.addView(t, tl)
+        row.addView(holder, LinearLayout.LayoutParams(0, dp(68), 1f))
         tiles.add(Pair(t, state))
     }
 
@@ -356,121 +543,107 @@ class MainActivity : Activity() {
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
 
         scrim = FrameLayout(this)
-        scrim.setBackgroundColor(0x88000000.toInt())
+        scrim.setBackgroundColor(0xE0101216.toInt())
         scrim.visibility = View.GONE
         scrim.setOnClickListener { closePanel() }
 
         panel = LinearLayout(this)
+        panel.layoutDirection = View.LAYOUT_DIRECTION_LTR
         panel.orientation = LinearLayout.VERTICAL
-        panel.background = GradientDrawable().apply {
-            setColor(0xF0121418.toInt())
-            cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, dp(28).toFloat(), dp(28).toFloat(), dp(28).toFloat(), dp(28).toFloat())
-        }
         panel.isClickable = true
 
-        // Top row: settings gear
+        // Top row: gear
         val top = LinearLayout(this)
         top.gravity = Gravity.END
-        val gear = TextView(this)
-        gear.text = "⚙"
-        gear.textSize = 22f
-        gear.setTextColor(Color.WHITE)
-        gear.setPadding(dp(8), 0, dp(8), dp(8))
+        val gear = IconView(this, "gear")
         gear.setOnClickListener { openSettings(Settings.ACTION_SETTINGS) }
-        top.addView(gear)
+        top.addView(gear, LinearLayout.LayoutParams(dp(44), dp(44)))
         panel.addView(top, LinearLayout.LayoutParams(match, wrap))
 
         // Wi-Fi + Bluetooth pills
         val pills = LinearLayout(this)
         pills.orientation = LinearLayout.HORIZONTAL
-        val wifi = bigPill("W", "Wi-Fi") { openSettings(Settings.ACTION_WIFI_SETTINGS) }
-        wifiSub = wifi.second
-        val bt = bigPill("B", "Bluetooth") { openSettings(Settings.ACTION_BLUETOOTH_SETTINGS) }
-        btSub = bt.second
+        val wifi = bigPill("wifi", "Wi-Fi") { openSettings(Settings.ACTION_WIFI_SETTINGS) }
+        wifiIcon = wifi.second
+        wifiSub = wifi.third
+        val bt = bigPill("bt", "Bluetooth") { openSettings(Settings.ACTION_BLUETOOTH_SETTINGS) }
+        btIcon = bt.second
+        btSub = bt.third
         val pl = LinearLayout.LayoutParams(0, wrap, 1f)
-        pl.rightMargin = dp(6)
+        pl.rightMargin = dp(5)
         pills.addView(wifi.first, pl)
         val pr = LinearLayout.LayoutParams(0, wrap, 1f)
-        pr.leftMargin = dp(6)
+        pr.leftMargin = dp(5)
         pills.addView(bt.first, pr)
         val pillsLp = LinearLayout.LayoutParams(match, wrap)
         pillsLp.bottomMargin = dp(10)
         panel.addView(pills, pillsLp)
 
-        // Tiles (2 rows x 4)
+        // Tiles (2 rows x 4) + handle
         tiles.clear()
         val grid = LinearLayout(this)
         grid.orientation = LinearLayout.VERTICAL
-        grid.background = rounded(0x26FFFFFF, dp(28))
-        grid.setPadding(dp(6), dp(10), dp(6), dp(10))
+        grid.background = rounded(0x24FFFFFF, dp(30))
+        grid.setPadding(dp(6), dp(10), dp(6), dp(8))
         val r1 = LinearLayout(this)
         val r2 = LinearLayout(this)
-        addTile(r1, "🔄", {
+        addTile(r1, "rotate", {
             Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
         }, { toggleRotation() })
-        addTile(r1, "✈️", {
+        addTile(r1, "plane", {
             Settings.Global.getInt(contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
         }, { openSettings(Settings.ACTION_AIRPLANE_MODE_SETTINGS) })
-        addTile(r1, "🔦", { torchOn }, { toggleTorch() })
-        addTile(r1, "⇅", { false }, { openSettings(Settings.ACTION_WIRELESS_SETTINGS) })
-        addTile(r2, "🔋", {
+        addTile(r1, "torch", { torchOn }, { toggleTorch() })
+        addTile(r1, "data", { false }, { openSettings(Settings.ACTION_WIRELESS_SETTINGS) })
+        addTile(r2, "battery", {
             (getSystemService(POWER_SERVICE) as PowerManager).isPowerSaveMode
         }, { openSettings(Settings.ACTION_BATTERY_SAVER_SETTINGS) })
-        addTile(r2, "📍", {
+        addTile(r2, "pin", {
             Settings.Secure.getInt(contentResolver, Settings.Secure.LOCATION_MODE, 0) != 0
         }, { openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS) })
-        addTile(r2, "🔔", {
+        addTile(r2, "speaker", {
             (getSystemService(AUDIO_SERVICE) as AudioManager).ringerMode == AudioManager.RINGER_MODE_NORMAL
         }, { openSettings(Settings.ACTION_SOUND_SETTINGS) })
-        addTile(r2, "📱", { false }, { openSettings(Settings.ACTION_DISPLAY_SETTINGS) })
+        addTile(r2, "screen", { false }, { openSettings(Settings.ACTION_DISPLAY_SETTINGS) })
         grid.addView(r1, LinearLayout.LayoutParams(match, wrap))
         grid.addView(r2, LinearLayout.LayoutParams(match, wrap))
+        val handle = View(this)
+        handle.background = rounded(0x66FFFFFF, dp(2))
+        val hLp = LinearLayout.LayoutParams(dp(30), dp(4))
+        hLp.gravity = Gravity.CENTER_HORIZONTAL
+        hLp.topMargin = dp(6)
+        grid.addView(handle, hLp)
         val gridLp = LinearLayout.LayoutParams(match, wrap)
         gridLp.bottomMargin = dp(10)
         panel.addView(grid, gridLp)
 
-        // Sliders
-        val b = sliderRow("☀")
-        brightSeek = b.second
-        brightSeek.max = 255
-        brightSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                if (!fromUser) return
-                if (Settings.System.canWrite(this@MainActivity)) {
-                    Settings.System.putInt(
-                        contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE,
-                        Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
-                    )
-                    Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, maxOf(p, 5))
-                }
+        // Brightness slider (+ moon button)
+        val b = sliderRow("sun", "moon", { openSettings(Settings.ACTION_DISPLAY_SETTINGS) }) { v, phase ->
+            if (!Settings.System.canWrite(this)) {
+                if (phase == 0) askWriteSettings()
+            } else {
+                Settings.System.putInt(
+                    contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                )
+                Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, maxOf((v * 255).toInt(), 5))
             }
-
-            override fun onStartTrackingTouch(sb: SeekBar?) {
-                if (!Settings.System.canWrite(this@MainActivity)) askWriteSettings()
-            }
-
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
+        }
+        brightSlider = b.second
         val bLp = LinearLayout.LayoutParams(match, wrap)
-        bLp.bottomMargin = dp(8)
+        bLp.bottomMargin = dp(10)
         panel.addView(b.first, bLp)
 
-        val v = sliderRow("🔊")
-        volSeek = v.second
+        // Volume slider (+ speaker button)
         val audio = getSystemService(AUDIO_SERVICE) as AudioManager
-        volSeek.max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        volSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                if (!fromUser) return
-                try {
-                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, p, 0)
-                } catch (e: Exception) {
-                }
+        val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val v = sliderRow("speaker", "speaker", { openSettings(Settings.ACTION_SOUND_SETTINGS) }) { x, _ ->
+            try {
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(x * maxVol), 0)
+            } catch (e: Exception) {
             }
-
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
+        }
+        volSlider = v.second
         panel.addView(v.first, LinearLayout.LayoutParams(match, wrap))
 
         val pLp = FrameLayout.LayoutParams(match, wrap)
@@ -481,15 +654,20 @@ class MainActivity : Activity() {
     private fun refreshPanel() {
         for ((t, state) in tiles) setTile(t, try { state() } catch (e: Exception) { false })
         val wm = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
-        wifiSub.text = if (wm.isWifiEnabled) "مفعّل" else "متوقف"
+        val wOn = wm.isWifiEnabled
+        wifiSub.text = if (wOn) "On" else "Off"
+        setTile(wifiIcon, wOn)
         val bt = BluetoothAdapter.getDefaultAdapter()
-        btSub.text = if (bt != null && bt.isEnabled) "مفعّل" else "متوقف"
+        val bOn = bt != null && bt.isEnabled
+        btSub.text = if (bOn) "On" else "Off"
+        setTile(btIcon, bOn)
         try {
-            brightSeek.progress = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            brightSlider.value = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
         } catch (e: Exception) {
         }
         val audio = getSystemService(AUDIO_SERVICE) as AudioManager
-        volSeek.progress = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val maxVol = maxOf(1, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+        volSlider.value = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol
     }
 
     private fun openPanel() {
