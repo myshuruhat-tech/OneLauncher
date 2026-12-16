@@ -2,16 +2,26 @@ package com.khaled.onelauncher
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.text.TextUtils
@@ -22,10 +32,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
-import android.widget.GridLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 
@@ -56,11 +66,11 @@ fun makeItem(ctx: Context, showLabel: Boolean): LinearLayout {
     val box = LinearLayout(ctx)
     box.orientation = LinearLayout.VERTICAL
     box.gravity = Gravity.CENTER_HORIZONTAL
-    box.setPadding(0, (6 * d).toInt(), 0, (6 * d).toInt())
+    box.setPadding(0, (4 * d).toInt(), 0, (4 * d).toInt())
     box.clipChildren = false
     box.clipToPadding = false
 
-    val size = (54 * d).toInt()
+    val size = (60 * d).toInt()
     val img = ImageView(ctx)
     img.layoutParams = LinearLayout.LayoutParams(size, size)
     img.outlineProvider = object : ViewOutlineProvider() {
@@ -80,16 +90,36 @@ fun makeItem(ctx: Context, showLabel: Boolean): LinearLayout {
     tv.gravity = Gravity.CENTER
     tv.setShadowLayer(3f, 0f, 1f, 0x99000000.toInt())
     val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-    lp.topMargin = (4 * d).toInt()
+    lp.topMargin = (6 * d).toInt()
     tv.layoutParams = lp
     tv.visibility = if (showLabel) View.VISIBLE else View.GONE
     box.addView(tv)
     return box
 }
 
+/** Small house glyph used for the default home page in the page indicator. */
+class HouseView(ctx: Context, private val color: Int) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(canvas: Canvas) {
+        paint.color = color
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val p = Path()
+        p.moveTo(w / 2, 0f)
+        p.lineTo(w, h * 0.48f)
+        p.lineTo(w * 0.84f, h * 0.48f)
+        p.lineTo(w * 0.84f, h)
+        p.lineTo(w * 0.16f, h)
+        p.lineTo(w * 0.16f, h * 0.48f)
+        p.lineTo(0f, h * 0.48f)
+        p.close()
+        canvas.drawPath(p, paint)
+    }
+}
+
 /**
- * Home-screen-only launcher (no app drawer), like One UI "Home screen only":
- * every app lives on a paged 5x6 home grid, plus a dock at the bottom.
+ * Home-screen-only launcher (no app drawer), One UI style:
+ * paged 4x5 home grid, search pill, page indicator, dock, and a custom quick-settings panel.
  */
 class MainActivity : Activity() {
 
@@ -97,42 +127,41 @@ class MainActivity : Activity() {
     private var lastCount = -1
     private var pageCount = 1
     private var curPage = 0
+    private var panelOpen = false
+    private var torchOn = false
 
     private lateinit var home: LinearLayout
     private lateinit var pager: HorizontalScrollView
     private lateinit var pagesBox: LinearLayout
     private lateinit var dots: LinearLayout
     private lateinit var dock: LinearLayout
+    private lateinit var scrim: FrameLayout
+    private lateinit var panel: LinearLayout
+    private lateinit var wifiSub: TextView
+    private lateinit var btSub: TextView
+    private lateinit var brightSeek: SeekBar
+    private lateinit var volSeek: SeekBar
+    private val tiles = mutableListOf<Pair<TextView, () -> Boolean>>()
 
     private val detector by lazy {
         GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
                 if (e1 == null) return false
                 val dy = e2.y - e1.y
-                if (dy > dp(80) && vy > 600 && Math.abs(vy) > Math.abs(vx)) {
+                val vertical = Math.abs(vy) > Math.abs(vx)
+                if (!vertical) return false
+                if (panelOpen && dy < -dp(60) && vy < -500) {
+                    closePanel()
+                    return true
+                }
+                if (!panelOpen && dy > dp(80) && vy > 600) {
                     val w = resources.displayMetrics.widthPixels
-                    expandPanel(e1.x > w * 0.7f)
+                    if (e1.x > w * 0.7f) openPanel() else expandNotifications()
                     return true
                 }
                 return false
             }
         })
-    }
-
-    private fun expandPanel(quickSettings: Boolean) {
-        try {
-            val sb = getSystemService("statusbar")
-            val m = Class.forName("android.app.StatusBarManager")
-                .getMethod(if (quickSettings) "expandSettingsPanel" else "expandNotificationsPanel")
-            m.invoke(sb)
-        } catch (e: Exception) {
-            Toast.makeText(this, "غير مدعوم في هذا الجوال", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        detector.onTouchEvent(ev)
-        return super.dispatchTouchEvent(ev)
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -144,6 +173,13 @@ class MainActivity : Activity() {
         return g
     }
 
+    private fun circle(color: Int): GradientDrawable {
+        val g = GradientDrawable()
+        g.shape = GradientDrawable.OVAL
+        g.setColor(color)
+        return g
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.decorView.systemUiVisibility =
@@ -151,6 +187,8 @@ class MainActivity : Activity() {
         buildUi()
         refreshApps(true)
     }
+
+    // ---------------------------------------------------------------- UI
 
     private fun buildUi() {
         val match = ViewGroup.LayoutParams.MATCH_PARENT
@@ -183,32 +221,366 @@ class MainActivity : Activity() {
             }
         }
         val pagerLp = LinearLayout.LayoutParams(match, 0, 1f)
-        pagerLp.topMargin = dp(12)
+        pagerLp.topMargin = dp(8)
         home.addView(pager, pagerLp)
+
+        // Search pill (Google)
+        val search = LinearLayout(this)
+        search.orientation = LinearLayout.HORIZONTAL
+        search.gravity = Gravity.CENTER_VERTICAL
+        search.background = rounded(0xEBF1F3F6.toInt(), dp(26))
+        search.setPadding(dp(18), 0, dp(18), 0)
+        val g = TextView(this)
+        g.text = "G"
+        g.textSize = 22f
+        g.typeface = Typeface.DEFAULT_BOLD
+        g.setTextColor(0xFF4285F4.toInt())
+        search.addView(g, LinearLayout.LayoutParams(0, wrap, 1f))
+        val mic = TextView(this)
+        mic.text = "🎙"
+        mic.textSize = 18f
+        search.addView(mic, LinearLayout.LayoutParams(wrap, wrap))
+        search.setOnClickListener { openSearch() }
+        val searchLp = LinearLayout.LayoutParams(match, dp(50))
+        searchLp.setMargins(dp(16), dp(4), dp(16), dp(2))
+        home.addView(search, searchLp)
 
         dots = LinearLayout(this)
         dots.gravity = Gravity.CENTER
-        home.addView(dots, LinearLayout.LayoutParams(match, dp(24)))
+        home.addView(dots, LinearLayout.LayoutParams(match, dp(26)))
 
+        // Dock: no background panel, like One UI
         dock = LinearLayout(this)
         dock.orientation = LinearLayout.HORIZONTAL
         dock.gravity = Gravity.CENTER
-        dock.background = rounded(0x33FFFFFF, dp(28))
-        dock.setPadding(dp(8), dp(6), dp(8), dp(6))
+        dock.setPadding(dp(8), dp(4), dp(8), dp(4))
+        dock.clipChildren = false
         val dockLp = LinearLayout.LayoutParams(match, wrap)
-        dockLp.setMargins(dp(12), dp(4), dp(12), dp(12))
+        dockLp.setMargins(dp(8), dp(2), dp(8), dp(10))
         home.addView(dock, dockLp)
+
+        buildPanel()
 
         val root = FrameLayout(this)
         root.addView(home, FrameLayout.LayoutParams(match, match))
+        root.addView(scrim, FrameLayout.LayoutParams(match, match))
         root.setOnApplyWindowInsetsListener { _, ins ->
             home.setPadding(0, ins.systemWindowInsetTop, 0, ins.systemWindowInsetBottom)
+            panel.setPadding(dp(16), ins.systemWindowInsetTop + dp(16), dp(16), dp(20))
             ins
         }
         setContentView(root)
     }
 
-    // ---- Data ----
+    // ---------------------------------------------------------------- Quick settings panel
+
+    private fun tileCircle(emoji: String, size: Int): TextView {
+        val t = TextView(this)
+        t.text = emoji
+        t.textSize = 22f
+        t.gravity = Gravity.CENTER
+        t.background = circle(0x33FFFFFF)
+        t.layoutParams = LinearLayout.LayoutParams(size, size)
+        return t
+    }
+
+    private fun setTile(t: TextView, on: Boolean) {
+        t.background = circle(if (on) 0xFFFFFFFF.toInt() else 0x33FFFFFF)
+        t.setTextColor(if (on) 0xFF202124.toInt() else Color.WHITE)
+    }
+
+    private fun bigPill(letter: String, title: String, onClick: () -> Unit): Pair<LinearLayout, TextView> {
+        val pill = LinearLayout(this)
+        pill.orientation = LinearLayout.HORIZONTAL
+        pill.gravity = Gravity.CENTER_VERTICAL
+        pill.background = rounded(0x26FFFFFF, dp(32))
+        pill.setPadding(dp(10), dp(10), dp(14), dp(10))
+        val icon = tileCircle(letter, dp(44))
+        icon.typeface = Typeface.DEFAULT_BOLD
+        setTile(icon, false)
+        pill.addView(icon)
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        val t = TextView(this)
+        t.text = title
+        t.setTextColor(Color.WHITE)
+        t.textSize = 15f
+        t.typeface = Typeface.DEFAULT_BOLD
+        col.addView(t)
+        val sub = TextView(this)
+        sub.setTextColor(0xB3FFFFFF.toInt())
+        sub.textSize = 12f
+        col.addView(sub)
+        val cl = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        cl.leftMargin = dp(10)
+        pill.addView(col, cl)
+        pill.setOnClickListener { onClick() }
+        return Pair(pill, sub)
+    }
+
+    private fun sliderRow(emoji: String): Pair<LinearLayout, SeekBar> {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.background = rounded(0x26FFFFFF, dp(32))
+        row.setPadding(dp(16), dp(6), dp(16), dp(6))
+        val ic = TextView(this)
+        ic.text = emoji
+        ic.textSize = 18f
+        row.addView(ic)
+        val sb = SeekBar(this)
+        sb.progressTintList = ColorStateList.valueOf(Color.WHITE)
+        sb.progressBackgroundTintList = ColorStateList.valueOf(0x55FFFFFF)
+        sb.thumbTintList = ColorStateList.valueOf(Color.WHITE)
+        val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        lp.leftMargin = dp(8)
+        row.addView(sb, lp)
+        return Pair(row, sb)
+    }
+
+    private fun addTile(row: LinearLayout, emoji: String, state: () -> Boolean, action: () -> Unit) {
+        val t = tileCircle(emoji, dp(56))
+        t.setOnClickListener { action() }
+        val lp = LinearLayout.LayoutParams(0, dp(64), 1f)
+        val holder = FrameLayout(this)
+        val tl = FrameLayout.LayoutParams(dp(56), dp(56))
+        tl.gravity = Gravity.CENTER
+        t.layoutParams = tl
+        holder.addView(t)
+        row.addView(holder, lp)
+        tiles.add(Pair(t, state))
+    }
+
+    private fun buildPanel() {
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+
+        scrim = FrameLayout(this)
+        scrim.setBackgroundColor(0x88000000.toInt())
+        scrim.visibility = View.GONE
+        scrim.setOnClickListener { closePanel() }
+
+        panel = LinearLayout(this)
+        panel.orientation = LinearLayout.VERTICAL
+        panel.background = GradientDrawable().apply {
+            setColor(0xF0121418.toInt())
+            cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, dp(28).toFloat(), dp(28).toFloat(), dp(28).toFloat(), dp(28).toFloat())
+        }
+        panel.isClickable = true
+
+        // Top row: settings gear
+        val top = LinearLayout(this)
+        top.gravity = Gravity.END
+        val gear = TextView(this)
+        gear.text = "⚙"
+        gear.textSize = 22f
+        gear.setTextColor(Color.WHITE)
+        gear.setPadding(dp(8), 0, dp(8), dp(8))
+        gear.setOnClickListener { openSettings(Settings.ACTION_SETTINGS) }
+        top.addView(gear)
+        panel.addView(top, LinearLayout.LayoutParams(match, wrap))
+
+        // Wi-Fi + Bluetooth pills
+        val pills = LinearLayout(this)
+        pills.orientation = LinearLayout.HORIZONTAL
+        val wifi = bigPill("W", "Wi-Fi") { openSettings(Settings.ACTION_WIFI_SETTINGS) }
+        wifiSub = wifi.second
+        val bt = bigPill("B", "Bluetooth") { openSettings(Settings.ACTION_BLUETOOTH_SETTINGS) }
+        btSub = bt.second
+        val pl = LinearLayout.LayoutParams(0, wrap, 1f)
+        pl.rightMargin = dp(6)
+        pills.addView(wifi.first, pl)
+        val pr = LinearLayout.LayoutParams(0, wrap, 1f)
+        pr.leftMargin = dp(6)
+        pills.addView(bt.first, pr)
+        val pillsLp = LinearLayout.LayoutParams(match, wrap)
+        pillsLp.bottomMargin = dp(10)
+        panel.addView(pills, pillsLp)
+
+        // Tiles (2 rows x 4)
+        tiles.clear()
+        val grid = LinearLayout(this)
+        grid.orientation = LinearLayout.VERTICAL
+        grid.background = rounded(0x26FFFFFF, dp(28))
+        grid.setPadding(dp(6), dp(10), dp(6), dp(10))
+        val r1 = LinearLayout(this)
+        val r2 = LinearLayout(this)
+        addTile(r1, "🔄", {
+            Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+        }, { toggleRotation() })
+        addTile(r1, "✈️", {
+            Settings.Global.getInt(contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
+        }, { openSettings(Settings.ACTION_AIRPLANE_MODE_SETTINGS) })
+        addTile(r1, "🔦", { torchOn }, { toggleTorch() })
+        addTile(r1, "⇅", { false }, { openSettings(Settings.ACTION_WIRELESS_SETTINGS) })
+        addTile(r2, "🔋", {
+            (getSystemService(POWER_SERVICE) as PowerManager).isPowerSaveMode
+        }, { openSettings(Settings.ACTION_BATTERY_SAVER_SETTINGS) })
+        addTile(r2, "📍", {
+            Settings.Secure.getInt(contentResolver, Settings.Secure.LOCATION_MODE, 0) != 0
+        }, { openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS) })
+        addTile(r2, "🔔", {
+            (getSystemService(AUDIO_SERVICE) as AudioManager).ringerMode == AudioManager.RINGER_MODE_NORMAL
+        }, { openSettings(Settings.ACTION_SOUND_SETTINGS) })
+        addTile(r2, "📱", { false }, { openSettings(Settings.ACTION_DISPLAY_SETTINGS) })
+        grid.addView(r1, LinearLayout.LayoutParams(match, wrap))
+        grid.addView(r2, LinearLayout.LayoutParams(match, wrap))
+        val gridLp = LinearLayout.LayoutParams(match, wrap)
+        gridLp.bottomMargin = dp(10)
+        panel.addView(grid, gridLp)
+
+        // Sliders
+        val b = sliderRow("☀")
+        brightSeek = b.second
+        brightSeek.max = 255
+        brightSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                if (Settings.System.canWrite(this@MainActivity)) {
+                    Settings.System.putInt(
+                        contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                        Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                    )
+                    Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, maxOf(p, 5))
+                }
+            }
+
+            override fun onStartTrackingTouch(sb: SeekBar?) {
+                if (!Settings.System.canWrite(this@MainActivity)) askWriteSettings()
+            }
+
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        val bLp = LinearLayout.LayoutParams(match, wrap)
+        bLp.bottomMargin = dp(8)
+        panel.addView(b.first, bLp)
+
+        val v = sliderRow("🔊")
+        volSeek = v.second
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        volSeek.max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        volSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                try {
+                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, p, 0)
+                } catch (e: Exception) {
+                }
+            }
+
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        panel.addView(v.first, LinearLayout.LayoutParams(match, wrap))
+
+        val pLp = FrameLayout.LayoutParams(match, wrap)
+        pLp.gravity = Gravity.TOP
+        scrim.addView(panel, pLp)
+    }
+
+    private fun refreshPanel() {
+        for ((t, state) in tiles) setTile(t, try { state() } catch (e: Exception) { false })
+        val wm = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+        wifiSub.text = if (wm.isWifiEnabled) "مفعّل" else "متوقف"
+        val bt = BluetoothAdapter.getDefaultAdapter()
+        btSub.text = if (bt != null && bt.isEnabled) "مفعّل" else "متوقف"
+        try {
+            brightSeek.progress = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+        } catch (e: Exception) {
+        }
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        volSeek.progress = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    }
+
+    private fun openPanel() {
+        if (panelOpen) return
+        panelOpen = true
+        refreshPanel()
+        scrim.visibility = View.VISIBLE
+        scrim.alpha = 0f
+        val h = if (panel.height > 0) panel.height else dp(420)
+        panel.translationY = -h.toFloat()
+        scrim.animate().alpha(1f).setDuration(200).start()
+        panel.animate().translationY(0f).setDuration(240).start()
+    }
+
+    private fun closePanel() {
+        if (!panelOpen) return
+        panelOpen = false
+        panel.animate().translationY(-panel.height.toFloat()).setDuration(190).start()
+        scrim.animate().alpha(0f).setDuration(190).withEndAction {
+            if (!panelOpen) scrim.visibility = View.GONE
+        }.start()
+    }
+
+    private fun openSettings(action: String) {
+        try {
+            startActivity(Intent(action))
+            closePanel()
+        } catch (e: Exception) {
+            Toast.makeText(this, "غير مدعوم في هذا الجوال", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun askWriteSettings() {
+        Toast.makeText(this, "فعّل صلاحية تعديل إعدادات النظام ثم ارجع", Toast.LENGTH_LONG).show()
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
+            closePanel()
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun toggleRotation() {
+        if (!Settings.System.canWrite(this)) {
+            askWriteSettings()
+            return
+        }
+        val cur = Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0)
+        Settings.System.putInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (cur == 1) 0 else 1)
+        refreshPanel()
+    }
+
+    private fun toggleTorch() {
+        try {
+            val cm = getSystemService(CAMERA_SERVICE) as CameraManager
+            val id = cm.cameraIdList.firstOrNull {
+                cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+            if (id == null) {
+                Toast.makeText(this, "ما فيه فلاش", Toast.LENGTH_SHORT).show()
+                return
+            }
+            torchOn = !torchOn
+            cm.setTorchMode(id, torchOn)
+        } catch (e: Exception) {
+            torchOn = false
+            Toast.makeText(this, "تعذّر تشغيل الكشاف", Toast.LENGTH_SHORT).show()
+        }
+        refreshPanel()
+    }
+
+    /** Opens the real system notification panel (reflection; may not work on every phone). */
+    private fun expandNotifications() {
+        try {
+            val sb = getSystemService("statusbar")
+            Class.forName("android.app.StatusBarManager").getMethod("expandNotificationsPanel").invoke(sb)
+        } catch (e: Exception) {
+            openPanel()
+        }
+    }
+
+    private fun openSearch() {
+        try {
+            val i = packageManager.getLaunchIntentForPackage("com.google.android.googlequicksearchbox")
+                ?: Intent(Intent.ACTION_WEB_SEARCH)
+            startActivity(i)
+        } catch (e: Exception) {
+            Toast.makeText(this, "تعذّر فتح البحث", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ---------------------------------------------------------------- Data
 
     private fun refreshApps(force: Boolean) {
         val pm = packageManager
@@ -239,11 +611,21 @@ class MainActivity : Activity() {
             Intent(Intent.ACTION_VIEW, Uri.parse("https://")),
             Intent(MediaStore.ACTION_IMAGE_CAPTURE)
         )
-        return intents.mapNotNull { i ->
+        val result = intents.mapNotNull { i ->
             val p = packageManager.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY)
                 ?.activityInfo?.packageName
             apps.firstOrNull { it.pkg == p }
-        }.distinctBy { it.pkg }
+        }.distinctBy { it.pkg }.toMutableList()
+        val fallbacks = listOf(
+            "com.google.android.apps.messaging", "com.android.mms", "com.huawei.message",
+            "com.samsung.android.messaging", "com.android.chrome", "com.whatsapp"
+        )
+        for (f in fallbacks) {
+            if (result.size >= 4) break
+            val a = apps.firstOrNull { it.pkg == f }
+            if (a != null && result.none { it.pkg == f }) result.add(a)
+        }
+        return result
     }
 
     private fun bindItem(item: LinearLayout, app: AppInfo) {
@@ -276,31 +658,33 @@ class MainActivity : Activity() {
 
     private fun buildPages(list: List<AppInfo>) {
         val w = resources.displayMetrics.widthPixels
-        val cols = 5
-        val rows = 6
+        val cols = 4
+        val rows = 5
         val per = cols * rows
         pageCount = maxOf(1, (list.size + per - 1) / per)
         curPage = curPage.coerceIn(0, pageCount - 1)
         pagesBox.removeAllViews()
         for (p in 0 until pageCount) {
-            val g = GridLayout(this)
-            g.columnCount = cols
-            g.rowCount = rows
-            g.setPadding(dp(8), 0, dp(8), 0)
-            g.clipChildren = false
-            g.clipToPadding = false
-            list.drop(p * per).take(per).forEachIndexed { i, app ->
-                val item = makeItem(this, true)
-                bindItem(item, app)
-                val lp = GridLayout.LayoutParams(
-                    GridLayout.spec(i / cols, 1f),
-                    GridLayout.spec(i % cols, 1f)
-                )
-                lp.width = 0
-                lp.height = 0
-                g.addView(item, lp)
+            val page = LinearLayout(this)
+            page.orientation = LinearLayout.VERTICAL
+            page.clipChildren = false
+            page.setPadding(dp(8), 0, dp(8), 0)
+            for (r in 0 until rows) {
+                val row = LinearLayout(this)
+                row.orientation = LinearLayout.HORIZONTAL
+                row.weightSum = cols.toFloat()
+                row.gravity = Gravity.CENTER_VERTICAL
+                row.clipChildren = false
+                for (c in 0 until cols) {
+                    val idx = p * per + r * cols + c
+                    if (idx >= list.size) break
+                    val item = makeItem(this, true)
+                    bindItem(item, list[idx])
+                    row.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                }
+                page.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             }
-            pagesBox.addView(g, LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT))
+            pagesBox.addView(page, LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         pager.post { pager.scrollTo(curPage * w, 0) }
         updateDots()
@@ -310,15 +694,23 @@ class MainActivity : Activity() {
         dots.removeAllViews()
         if (pageCount < 2) return
         for (i in 0 until pageCount) {
-            val d = View(this)
-            d.background = rounded(if (i == curPage) Color.WHITE else 0x55FFFFFF, dp(4))
-            val lp = LinearLayout.LayoutParams(dp(7), dp(7))
-            lp.setMargins(dp(4), 0, dp(4), 0)
-            dots.addView(d, lp)
+            val col = if (i == curPage) Color.WHITE else 0x66FFFFFF
+            val v: View
+            val lp: LinearLayout.LayoutParams
+            if (i == 0) {
+                v = HouseView(this, col)
+                lp = LinearLayout.LayoutParams(dp(11), dp(11))
+            } else {
+                v = View(this)
+                v.background = circle(col)
+                lp = LinearLayout.LayoutParams(dp(7), dp(7))
+            }
+            lp.setMargins(dp(5), 0, dp(5), 0)
+            dots.addView(v, lp)
         }
     }
 
-    // ---- Actions ----
+    // ---------------------------------------------------------------- Actions
 
     private fun launch(app: AppInfo) {
         try {
@@ -345,16 +737,22 @@ class MainActivity : Activity() {
         }.show()
     }
 
-    // ---- Lifecycle ----
+    // ---------------------------------------------------------------- Lifecycle
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        detector.onTouchEvent(ev)
+        return super.dispatchTouchEvent(ev)
+    }
 
     override fun onResume() {
         super.onResume()
         refreshApps(false)
+        if (panelOpen) refreshPanel()
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        // Home button: go back to the first page
+        closePanel()
         curPage = 0
         pager.smoothScrollTo(0, 0)
         updateDots()
@@ -362,6 +760,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (panelOpen) closePanel()
         // launcher: never leave home
     }
 }
